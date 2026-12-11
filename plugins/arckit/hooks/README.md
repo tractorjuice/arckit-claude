@@ -6,7 +6,7 @@ For which rules the hooks enforce in code, which rules are only asked of the mod
 
 ## Project Context and External Document Watches
 
-`project-context-builder.mjs` supplies the project inventory to the UserPromptSubmit, SubagentStart and PostCompact hooks. The inventory marks discovered paths and names as data, strips control characters and backticks, and encloses the inventory in a text block. `external-context-watch.mjs` does the same for changed document paths, and `arckit-session.mjs` strips the same characters from the project and file names in its SessionStart notice.
+`project-context-builder.mjs` supplies the project inventory to the UserPromptSubmit and SubagentStart hooks and to the SessionStart hook that runs after compaction. The inventory marks discovered paths and names as data, strips control characters and backticks, and encloses the inventory in a text block. `external-context-watch.mjs` does the same for changed document paths, and `arckit-session.mjs` strips the same characters from the project and file names in its SessionStart notice.
 
 The shared external directory walker follows a project's `external/` folder when that folder is itself a symbolic link, but no links inside it. It visits directories at most 16 levels deep and scans at most 2,000 entries per external root. These limits also apply to the FileChanged hook's watched directories. Deeper or later entries are omitted from the inventory and watch list.
 
@@ -16,7 +16,7 @@ Claude Code caps a hook's `additionalContext`, `systemMessage` and `initialUserM
 
 ArcKit's hooks that inject repository-sized context stay under 9,500 characters, which leaves headroom. `fitHookContext` in `hook-utils.mjs` does the work. When everything fits, the output is unchanged. When it doesn't, the hook keeps the most useful parts first, closes any untrusted-data block and code fence, and ends with one line starting **Shortened:**. That line names what was left out and says how to get it. If a hook's fixed text alone is too long, `cutClosingFrames` cuts at a whole line and closes every block and fence the cut left open, so the note never reads as part of untrusted data.
 
-- **Project context** (`project-context-builder.mjs`, used by `arckit-context.mjs` on UserPromptSubmit, `inject-agent-context.mjs` on SubagentStart, `postcompact-rehydrate.mjs` on PostCompact and `external-context-watch.mjs` on FileChanged). Each project gets one line with its counts, most recently changed project first, until those lines fill 60% of the room. Then the most recently changed projects get their full lists: artefacts first, then new external documents and global policies, then vendors, tech notes and older external documents. A list only ever appears under its own project's line. The page stays in name order, and a header line explains the Path and Project ID lines it leaves out. The note says to list the project's folder. `external-context-watch.mjs` gives the builder only what its own header leaves. Without this, PostCompact rehydration did nothing in exactly the large repositories it exists for.
+- **Project context** (`project-context-builder.mjs`, used by `arckit-context.mjs` on UserPromptSubmit, `inject-agent-context.mjs` on SubagentStart, `postcompact-rehydrate.mjs` on SessionStart after compaction and `external-context-watch.mjs` on FileChanged). Each project gets one line with its counts, most recently changed project first, until those lines fill 60% of the room. Then the most recently changed projects get their full lists: artefacts first, then new external documents and global policies, then vendors, tech notes and older external documents. A list only ever appears under its own project's line. The page stays in name order, and a header line explains the Path and Project ID lines it leaves out. The note says to list the project's folder. `external-context-watch.mjs` gives the builder only what its own header leaves. Without this, the rehydration after compaction did nothing in exactly the large repositories it exists for.
 - **`/arckit:search`** (`graph-inject.mjs`). The index becomes one shorter record per line, best matches for the query first, scored the way the command scores. The shorter records leave out control fields, so the instructions say to keep that order rather than score again. The note says to Grep `projects/` for the rest.
 - **`/arckit:impact`**. The hook does the reverse traversal from the query itself and lists the documents it reaches in order, each with its `depth` and the `via` documents it was reached through. The rest of the graph follows if there is room.
 - **`/arckit:analyze` and `/arckit:traceability`**. Summaries and coverage come first, then the artefact and requirement tables, then the detail tables. The note tells the command that its rules against re-reading files don't cover what was left out. `/arckit:analyze all projects` shares the budget between projects and names any it couldn't fit.
@@ -43,6 +43,25 @@ All entries use the **exec form** of the command field — `command` is the exec
 ```
 
 This avoids shell-parsing of the command string and the quoting / metacharacter pitfalls that come with it. `${CLAUDE_PLUGIN_ROOT}` and other Claude Code variables are substituted by the harness before exec. When adding a new hook, use this form rather than the legacy single-string `command: "node /path/to/x.mjs"`.
+
+## GitHub Copilot: `bash` and `powershell` Fields (#1197)
+
+GitHub Copilot loads a Claude plugin's `hooks.json` too, when a repository's `.claude/settings.json` enables the plugin, but it doesn't read the exec form. Its [hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference) passes `args` only to its own `exec` key, and only in Copilot CLI. For an entry with `command` and `args`, it copies `command` to its `bash` and `powershell` fields and runs that. So it ran bare `node`, which read the hook's JSON input as a script and failed. Copilot treats a failed preToolUse command hook as a deny, so every tool call was refused.
+
+Copilot's explicit `bash` and `powershell` fields take precedence over `command` on their platforms. From Copilot CLI 1.0.26, plugin hooks get `CLAUDE_PLUGIN_ROOT` as an environment variable. So every entry also names its script for Copilot:
+
+```json
+{
+  "type": "command",
+  "command": "node",
+  "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/provenance-stamp.mjs"],
+  "bash": "node \"$CLAUDE_PLUGIN_ROOT/hooks/provenance-stamp.mjs\"",
+  "powershell": "node \"$env:CLAUDE_PLUGIN_ROOT/hooks/provenance-stamp.mjs\"",
+  "timeout": 5
+}
+```
+
+Claude Code doesn't read the two fields and keeps running `command` and `args`. Don't add `exec`: Copilot's docs say not to combine it with `command`. Copilot's docs don't list `if`, `onFailure` or `continueOnBlock`, so under Copilot a gate runs on every tool call its matcher catches, and must exit 0 when the call isn't for it. A new hook needs both fields; `tests/plugin/hooks-copilot-shell.test.mjs` fails on an entry without them, or one whose fields name a different script from its `args`.
 
 ## `continueOnBlock: true` on PostToolUse (v2.1.139+)
 
@@ -149,9 +168,11 @@ Trigger codes come from this session's git-changed files; the complement is chec
 
 ## Project Context Re-Injection (`postcompact-rehydrate.mjs`)
 
-PostCompact hook (Claude Code v2.1.76+) that re-injects the same project context the `UserPromptSubmit` hook produces — project inventory, ARC-* artifact listings (top-level + subdirectories), vendor profiles, external documents, global policies. Fires once per `/compact` or auto-compaction.
+SessionStart hook, on the `compact` matcher, that re-injects the same project context the `UserPromptSubmit` hook produces — project inventory, ARC-* artifact listings (top-level + subdirectories), vendor profiles, external documents, global policies. Fires once per `/compact` or auto-compaction.
 
-Companion to `keep-coding-instructions: true` (v2.1.94): that flag preserves the static command body across compaction, but dynamic project state is filesystem-derived and would otherwise be lost in the summary until the user types the next `/arckit:` prompt. The PostCompact rehydration closes that gap.
+Companion to `keep-coding-instructions: true` (v2.1.94): that flag preserves the static command body across compaction, but dynamic project state is filesystem-derived and would otherwise be lost in the summary until the user types the next `/arckit:` prompt. This hook closes that gap.
+
+It runs on SessionStart, not PostCompact, because Claude Code runs SessionStart again after every compaction, with `source: "compact"`, and a SessionStart hook can add context. A PostCompact hook can't: it has no decision control, its stdout doesn't reach Claude, and Claude Code rejects a `hookSpecificOutput` that names PostCompact. Up to 6.26.3 the hook was registered on PostCompact, so it never re-injected anything, and Claude Code 2.1.339 showed a validation error after each compaction (#1201). The hook does nothing on a SessionStart whose `source` isn't `compact`, in case a host ignores the matcher. Kimi Code CLI still wires it to its own PostCompact event; its adapter passes `additionalContext` on whatever the event is called.
 
 Reuses `buildProjectContext` from `project-context-builder.mjs` (same builder as `arckit-context.mjs` and `inject-agent-context.mjs`). No new marker-file convention — the filesystem (`projects/`, ARC artefact files, `external/`, `policies/`) is the source of truth, so the post-compact view is always consistent with the live repo state. Exits silently with `{}` when no `projects/` directory exists.
 
@@ -203,7 +224,7 @@ A `PreToolUse` gate blocks by printing `hookSpecificOutput.permissionDecision: "
 - `sync-guides.mjs` — keep `docs/guides/` in sync with core's `docs/guides/` and those of the installed overlays (each overlay ships the guides for its own commands; `overlayGuideDirs()` in `hook-utils.mjs` finds them through `installed_plugins.json`, or beside core in a source checkout)
 - `tidy-wardley-labels.mjs` — Wardley Map label tidying (PostToolUse:Write|Edit, scoped to `(/projects/**/wardley-maps/**)`, `continueOnBlock: true`). After a Wardley artefact is written, rewrites the `label [x, y]` offsets inside its ` ```mermaid ` `wardley-beta` block so component labels don't overlap on render. Block-scoped: only the ` ```mermaid ` fence is touched — the canonical ` ```wardley ` (OWM) block, prose and tables are left byte-for-byte unchanged. The tidy engine is vendored alongside the hook as `wardley-tidy.mjs` + `wardley-label-placement.mjs` (see "Vendored Wardley tidy engine" below), so tidying runs offline with no `npx`/install step. Fails soft — any tidy error leaves the file exactly as written.
 - `update-manifest.mjs` — see above
-- `validate-arc-filename.mjs` — enforce `ARC-NNN-*-vN.N.md` naming: a wrong path is blocked and the reason names the corrected one (the write is never rewritten)
+- `validate-arc-filename.mjs` — enforce `ARC-NNN-*-vN.N.md` naming: a wrong path is blocked and the reason names the corrected one (the write is never rewritten). Type codes come from `config/doc-types.mjs` plus any the repository lists in `.arckit/doc-types.json` for its `/arckit:template-builder` templates (`loadRepoDocTypes` in `hook-utils.mjs`, #1198); a registered code can't redefine a built-in one and is always single-instance
 - `validate-backlog-totals.mjs` — product backlog JSON validation (PreToolUse:Write, scoped to `Write(/projects/**/ARC-*-BKLG-*.json)`). `/arckit:backlog` used to state its totals rather than compute them, so a story count, an epic subtotal or a coverage count could disagree with the items it summarised, and a revision could update one section and not another (#855, #856). The rules live in the pure `backlog-totals.mjs`; `tests/plugin/backlog-totals.test.mjs` covers both. Blocks with a `PreToolUse` deny (`permissionDecision: "deny"`) whose reason gives each declared value next to the recomputed one. Checks: summary totals against the items, epic points and membership, sprints numbered from 1 and agreeing with each item's own `sprint`, and priority drift against the project's latest REQ document (a MoSCoW requirement needs a backlog item at its priority or higher, or a `priority_change` reason on its `traceability` row). Only the JSON is checked, because the Markdown's labels are translated when a backlog is written in another language; the command copies the Markdown's totals from the JSON. Fails soft: an unreadable REQ skips the priority check, and a fault in the rules never blocks a write.
 - `validate-wardley-math.mjs` — Wardley Map artefact validation (PreToolUse:Write, scoped to `Write(/projects/**/wardley-maps/**)`). Recognises both ` ```wardley ` and ` ```owm ` fence aliases. Blocks with a `PreToolUse` deny (`permissionDecision: "deny"`) so the model self-corrects. Checks:
   - **Stage / evolution alignment** of Component Inventory table rows
