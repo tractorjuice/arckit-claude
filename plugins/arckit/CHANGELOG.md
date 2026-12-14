@@ -9,6 +9,37 @@ Releases before 6.18.0 are in the [changelog archive](https://github.com/tractor
 
 ## [Unreleased]
 
+## [6.28.0] — 2026-12-14
+
+### Added
+
+- **A new overlay for Ministry of Justice teams.** `arckit-uk-moj` is built from the Ministry of Justice's public technical guidance on its Developer Portal, <https://developer-portal.service.justice.gov.uk/docs/ministry-of-justice-technical-guidance>, under the MIT licence. It is experimental, community-maintained, switched off until you enable it, and not made or endorsed by the Ministry of Justice. Its nine commands:
+  - `/arckit-uk-moj:uk-moj-tda` drafts the architecture, data and security sections of a submission to the MoJ's Technical Design Authority. It answers each of the 17 items from your documents, with the evidence behind each answer and the Technology Code of Practice points it shows, for you to copy into the MoJ's own template. It never fills in the TDA's decision.
+  - `/arckit-uk-moj:uk-moj-ai-governance` assesses an AI system, model or engineering tool against the MoJ's Engineering AI Governance Framework, 27 items in all, with a register of the AI tools in use against the MoJ's approved list and the steps to the TDA's sign-off before launch.
+  - `/arckit-uk-moj:uk-moj-hosting` records where a service should be hosted. It starts from the MoJ's default, the Cloud Platform, moves off it only on evidence, and lists what to ask the hosting team.
+  - `/arckit-uk-moj:uk-moj-principles` adopts the MoJ's architecture, development, frontend, interoperability, engineering and responsible AI principles as your architecture principles, so `/arckit:principles-compliance` and the design reviews check work against them.
+  - `/arckit-uk-moj:uk-moj-engineering` checks a repository against the MoJ's engineering standards: software and front end engineering, versioning and ownership, licensing (the MIT licence with a Crown Copyright notice), naming, and the Developer Portal's Dependabot and accessibility guidelines, 57 items in all. It lists every GitHub Action not pinned to a full commit SHA, with its file and line, and compares the package types in your repository with your Dependabot file.
+  - `/arckit-uk-moj:uk-moj-api` checks one API against the portal's API design standards and the interoperability page's best practices, from your OpenAPI or AsyncAPI specification, your code and your documents. A key or token in a query string fails the check, and the document says where it is without copying it. The two pages ask for different error formats, so it says which one your API uses and counts either as consistent.
+  - `/arckit-uk-moj:uk-moj-oss-product` checks an open source product you want to use against the MoJ's five criteria for a truly open source product, and checks it has a licence. Every fact comes from the product's own public pages, fetched while it runs, never from the AI's memory, and the risk of each gap is left for your team to decide on. It writes one document per product in the project's `research/` folder.
+  - `/arckit-uk-moj:uk-moj-runbook` drafts your service's runbook in the format of the MoJ's standard, seven fields you must fill and nine optional ones, ready to publish. It uses shared contacts only, so an individual's email address or phone number in your documents is left out, and it leaves the last review date for a person on your team.
+  - `/arckit-uk-moj:uk-moj-operations` helps you decide whether your service needs people on call out of hours, checks the team can run a rota without wearing people out (at least six people, ideally eight, or a third party), and tests any planned code freeze against the MoJ's six conditions. It works out each person's share of on-call time and leaves the decision to the service owner.
+
+  The MoJ's AI framework allows only approved AI tools on MoJ devices, and Claude Code is not on its public list, so the overlay tells an MoJ team to confirm its use of ArcKit with its AI governance champion first.
+
+- **A repository can set its own Document Control options** (#1091, from @adembilge in #1187). `.arckit/config.json` accepts `organisation_name`, `default_classification`, `governance_framework`, and `classification_scheme`. A documented value there overrides the plugin option; any other value is written as `[PENDING]` rather than falling back to yours. Without the file, nothing changes. Overlay commands get the options too, also before the first project exists; food safety records use none of them. An organisation can turn repository overrides off with `ARCKIT_DISABLE_REPO_OPTIONS=1`, and file protection blocks Claude's Edit and Write tools on the file (not a shell command). A `pluginConfigs` block in the repository's `.claude/settings.json` is still ignored.
+
+### Changed
+
+- **The four Wardley analysis commands use hyphens, like every other command.** `/arckit:wardley.value-chain`, `/arckit:wardley.doctrine`, `/arckit:wardley.climate` and `/arckit:wardley.gameplay` are now `/arckit:wardley-value-chain`, `/arckit:wardley-doctrine`, `/arckit:wardley-climate` and `/arckit:wardley-gameplay`, the same names as their guides and templates. The old names no longer work, so type the new ones. The same goes for Gemini CLI. In OpenCode they are now `/arckit.wardley-climate` and so on, and in GitHub Copilot `/arckit-wardley-climate`; when you update an OpenCode or Copilot project with `arckit init --here`, it removes the old files. Codex (`$arckit-wardley-climate`), Kimi Code, Antigravity and Mistral Vibe already used the hyphens. Documents the commands wrote before keep their names and codes (WVCH, WDOC, WCLM, WGAM).
+
+  The hyphens also mean their documents get a Build Provenance block. The hook that writes it reads the command's name from the document's footer and couldn't read a name with a dot in it, so documents from these four commands never had one.
+
+### Fixed
+
+- **The Pages Document Map now matches the full document ID** (#1252). In both Category and Timeline, a reference to `SECD` no longer points to `SECD-MOD`, and a reference to `PRIN` no longer points to `PRIN-COMP`. If the referenced document is missing, the map draws no line.
+
+- **A reference to an MOD Secure by Design or principles compliance document links to that document.** A mention of `ARC-001-SECD-MOD-v1.0` or `ARC-001-PRIN-COMP-v1.0` was recorded as a link to `ARC-001-SECD` or `ARC-001-PRIN`, so `/arckit:impact`, the navigator's orphan list and the `/arckit:pages` graph pointed at the wrong document. (#1235, from @cleoanka)
+
 ## [6.27.1] — 2026-12-11
 
 ### Fixed

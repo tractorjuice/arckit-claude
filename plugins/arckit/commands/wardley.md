@@ -11,11 +11,11 @@ handoffs:
   - command: research
     description: Research vendors for Custom-Built components
     condition: "Custom-Built components identified that need market research"
-  - command: wardley.doctrine
+  - command: wardley-doctrine
     description: Assess organizational doctrine maturity
-  - command: wardley.gameplay
+  - command: wardley-gameplay
     description: Identify strategic plays from the map
-  - command: wardley.climate
+  - command: wardley-climate
     description: Assess climatic patterns affecting components
 hooks:
   Stop:
@@ -495,7 +495,7 @@ Before completing the document, populate ALL document control fields in the head
 
 - `[PROJECT_NAME]` → Full project name from project metadata or user input
 - `[OWNER_NAME_AND_ROLE]` → Document owner (prompt user if not in metadata)
-- **Classification** → comes from the resolved Document Control header, not from a placeholder. `_partials/RENDERING.md` fixes the ladder from the artefact's own regime; `${user_config.default_classification}` applies only where that regime falls through to user config.
+- **Classification** → comes from the resolved Document Control header, not from a placeholder. `_partials/RENDERING.md` fixes the ladder from the artefact's own regime; Where that regime falls through to user config, `default_classification` from the Resolved ArcKit options applies; use `${user_config.default_classification}` only when they list none.
 
 *Calculated fields*:
 
@@ -560,7 +560,7 @@ The Wardley Map document must include:
      - **Where the Source is a value chain, copy its visibility verbatim.** That WVCH
        artefact owns visibility; this map owns evolution. A component sourced to a
        value chain but absent from it, or carrying a different visibility, fails the
-       same check. If the value chain is wrong, fix it with `/arckit:wardley.value-chain`
+       same check. If the value chain is wrong, fix it with `/arckit:wardley-value-chain`
        and re-run — do not silently diverge here.
 
 4. **Evolution Analysis**:
