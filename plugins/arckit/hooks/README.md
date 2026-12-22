@@ -20,7 +20,7 @@ ArcKit's hooks that inject repository-sized context stay under 9,500 characters,
 - **`/arckit:search`** (`graph-inject.mjs`). The index becomes one shorter record per line, best matches for the query first, scored the way the command scores. The shorter records leave out control fields, so the instructions say to keep that order rather than score again. The note says to Grep `projects/` for the rest.
 - **`/arckit:impact`**. The hook does the reverse traversal from the query itself and lists the documents it reaches in order, each with its `depth` and the `via` documents it was reached through. The rest of the graph follows if there is room.
 - **`/arckit:analyze` and `/arckit:traceability`**. Summaries and coverage come first, then the artefact and requirement tables, then the detail tables. The note tells the command that its rules against re-reading files don't cover what was left out. `/arckit:analyze all projects` shares the budget between projects and names any it couldn't fit.
-- **`/arckit:health`**. HIGH findings in every project are kept before any MEDIUM finding, and MEDIUM before LOW. `docs/health.json` still holds every finding, and the note points there.
+- **`/arckit:health`**. HIGH findings in every project are kept before any MEDIUM finding, and MEDIUM before LOW. `.arckit/memory/health/report.json` still holds every finding, and the note points there. `docs/health.json` is part of the site, so it holds counts only.
 - **`/arckit:navigator` and `/arckit:graph-report`**. Long lists and per-project rows are cut, and the note names the command that shows the rest.
 
 Measured on 30 November 2026 on the five largest public test repositories, `graph-inject.mjs` produced up to 316,902 characters for `/arckit:search` and 159,696 for `/arckit:impact`, and the project context reached 13,784. All of these now stay under 9,500. `tests/plugin/hook-context-cap.test.mjs` runs each hook over a large generated repository and checks the budget, the closed fences and the closing note.
@@ -67,21 +67,21 @@ Claude Code doesn't read the two fields and keeps running `command` and `args`. 
 
 All PostToolUse entries (`update-manifest`, `provenance-stamp`, `telemetry`) set `continueOnBlock: true`. These hooks are observational — they stamp artefacts, refresh `docs/manifest.json`, and record telemetry. If one of them ever emits `decision: "block"` (whether by a bug, schema rejection, or unexpected crash propagating as a block decision), the user's turn must continue: a manifest refresh or provenance stamp failing should never derail the conversation. The block decision is still logged by the harness, so regressions remain visible. PreToolUse and UserPromptSubmit hooks (e.g. `file-protection`, `secret-detection`, `validate-arc-filename`) intentionally retain default block semantics — they exist to gate dangerous tool calls.
 
-From Claude Code v2.1.319, ArcKit's floor, a PostToolUse hook also runs on a tool call that finishes after a new message interrupts the turn. Before that an artefact written at that moment landed with no provenance block and no manifest entry. On an interrupted turn each hook gets 10 seconds whatever its `timeout`. Every ArcKit PostToolUse entry is set at or under 10 seconds, so none is cut short; the ones set at exactly 10 (`tidy-wardley-labels.mjs`, `validate-reader-handoff.mjs`) have no margin there.
+From Claude Code v2.1.319, ArcKit's floor, a PostToolUse hook also runs on a tool call that finishes after a new message interrupts the turn. Before that an artefact written at that moment landed with no provenance block and no manifest entry. On an interrupted turn each hook gets 10 seconds whatever its `timeout`. Every ArcKit PostToolUse entry is set at or under 10 seconds, so none is cut short; the ones set at exactly 10 (`sync-guides.mjs` on `Skill` calls, `tidy-wardley-labels.mjs`, `validate-reader-handoff.mjs`) have no margin there.
 
 ## `if:` Field for Narrow Triggering
 
 Individual hook entries support an `if:` field (Claude Code v2.1.85+) using **permission rule syntax** to narrow triggering and avoid unnecessary Node process spawns. Examples:
 
-- `"if": "Write(/projects/**)"` — only fires for Write calls whose resolved path is under `<project-root>/projects/`
-- `"if": "Edit(/projects/**)"` — same for Edit
+- `"if": "Write(**/ARC-*)"` — only fires for Write calls on a file named `ARC-*`, wherever it is
+- `"if": "Edit(**/ARC-*)"` — same for Edit
 - `"if": "Bash(git *)"` — only fires for `git` subcommands
 
-Path patterns follow gitignore semantics (`/path` is relative to project root, `//path` is filesystem-absolute). When adding a new hook, prefer narrow `matcher` + `if:` over broad `.*` unless the hook needs to react to every invocation (e.g., `secret-detection` on UserPromptSubmit).
+Path patterns follow gitignore semantics (`/path` is relative to project root, `//path` is filesystem-absolute). A `/projects/**` rule is anchored to the folder the session started in, so it misses a write into `projects/` from a session started in a subfolder or a nested checkout; `**/ARC-*` fires for those too. Checked on Claude Code 2.1.346 with a probe plugin in December 2026 (#1259). When adding a new hook, prefer narrow `matcher` + `if:` over broad `.*` unless the hook needs to react to every invocation (e.g., `secret-detection` on UserPromptSubmit).
 
 ## Provenance Stamping (`provenance-stamp.mjs`)
 
-PostToolUse hook on `Write|Edit` against `projects/**` that injects a `## Build Provenance` block at the end of every ArcKit artefact (`ARC-NNN-*-vN.N.md`). Block is delimited by `<!-- arckit-provenance:start -->` / `<!-- arckit-provenance:end -->` markers and rewritten in place on subsequent runs (idempotent).
+PostToolUse hook on `Write|Edit` of an `ARC-*` file that injects a `## Build Provenance` block at the end of every ArcKit artefact (`ARC-NNN-*-vN.N.md`). Block is delimited by `<!-- arckit-provenance:start -->` / `<!-- arckit-provenance:end -->` markers and rewritten in place on subsequent runs (idempotent).
 
 The block **complements** the human-authored footer that the generating command writes (`Generated by:`, `AI Model:`, `Generation Context:`, etc.) — it carries only fields the model can't authoritatively self-report. It does not duplicate Skill / Model / Generated-on / Project / ArcKit Version / Inputs (those live in the existing footer).
 
@@ -118,7 +118,7 @@ When enabled, the hook merges `type`, `title`, `description`, `resource`, `tags`
 
 ## Manifest Auto-Update (`update-manifest.mjs`)
 
-Companion PostToolUse hook on `Write` against `projects/**` that incrementally updates `docs/manifest.json` so the documentation site stays current without a full `/arckit:pages` re-run. On a successful update it emits `hookSpecificOutput.updatedToolOutput` with the document ID and target slot (e.g. `ARC-001-REQ-v1.0 → 001-test/documents`). Because `provenance-stamp.mjs` runs after this hook and overwrites its `updatedToolOutput`, the manifest signal is re-surfaced from `provenance-stamp.mjs` whenever a `docs/manifest.json` exists.
+Companion PostToolUse hook on `Write` of an `ARC-*` file that incrementally updates `docs/manifest.json` so the documentation site stays current without a full `/arckit:pages` re-run. It writes the file through `writeManifest()` in `hook-utils.mjs`, as every hook that writes the index must: a site can be public while its repository is private, and that function leaves out the table rows the scan keeps for `/arckit:search`. An index from ArcKit 6.28.0 or earlier still has them and loses them at the next write, but any title, owner, status, classification or date it took from the wrong place in a document stays until `/arckit:pages` runs again, because only that reads every document. An artefact that Git ignores isn't added, and nor is one in another repository or worktree. When Git gives no answer within two seconds, the artefact waits for the next `/arckit:pages`. On a successful update it emits `hookSpecificOutput.updatedToolOutput` with the document ID and target slot (e.g. `ARC-001-REQ-v1.0 → 001-test/documents`). Because `provenance-stamp.mjs` runs after this hook and overwrites its `updatedToolOutput`, the manifest signal is re-surfaced from `provenance-stamp.mjs` whenever a `docs/manifest.json` exists.
 
 ## Session Telemetry (`telemetry.mjs` + `session-learner.mjs`)
 
@@ -184,6 +184,14 @@ live during a session:
 - `arckit-session.mjs` returns `hookSpecificOutput.watchPaths` for every
   existing `projects/*/external/` directory, including nested subdirectories,
   so Claude Code starts watching external evidence as soon as the plugin loads.
+  It also writes `export ARCKIT_SESSION_DIR='<folder the session started in>'`
+  to the file Claude Code names in `CLAUDE_ENV_FILE`, which Claude Code sources
+  before each shell command. ArcKit's scripts look for the repository no
+  higher than the Git checkout the session started in, as the hooks do with
+  `CLAUDE_PROJECT_DIR`, so they still find it after Claude runs `cd` into a
+  checkout nested in it (#1259). Checked on Claude Code 2.1.347: a plugin's
+  SessionStart hook gets the variable, and the hook input carries no
+  `env_file` field.
 - `external-context-watch.mjs` runs on `FileChanged`. When the changed path is
   under a project `external/` directory and is not that directory's README, it
   injects a compact "ArcKit External Document Update" notice plus refreshed
@@ -221,7 +229,7 @@ A `PreToolUse` gate blocks by printing `hookSpecificOutput.permissionDecision: "
 - `score-validator.mjs` — vendor-score validation
 - `secret-detection.mjs` / `secret-file-scanner.mjs` — secret-leak prevention
 - `session-learner.mjs` / `telemetry.mjs` — see above
-- `sync-guides.mjs` — keep `docs/guides/` in sync with core's `docs/guides/` and those of the installed overlays (each overlay ships the guides for its own commands; `overlayGuideDirs()` in `hook-utils.mjs` finds them through `installed_plugins.json`, or beside core in a source checkout)
+- `sync-guides.mjs` — keep `docs/guides/` in sync with core's `docs/guides/` and those of the installed overlays (each overlay ships the guides for its own commands; `overlayGuideDirs()` in `hook-utils.mjs` finds them through `installed_plugins.json`, or beside core in a source checkout). Runs on `UserPromptSubmit` for `/arckit:pages` and on `PostToolUse` (`Skill`) when Claude starts `arckit:pages` itself. `LLMS=true` and `VENDOR_SCORES=true` count only in a typed command, because Claude writes a `Skill` call's `args`
 - `tidy-wardley-labels.mjs` — Wardley Map label tidying (PostToolUse:Write|Edit, scoped to `(/projects/**/wardley-maps/**)`, `continueOnBlock: true`). After a Wardley artefact is written, rewrites the `label [x, y]` offsets inside its ` ```mermaid ` `wardley-beta` block so component labels don't overlap on render. Block-scoped: only the ` ```mermaid ` fence is touched — the canonical ` ```wardley ` (OWM) block, prose and tables are left byte-for-byte unchanged. The tidy engine is vendored alongside the hook as `wardley-tidy.mjs` + `wardley-label-placement.mjs` (see "Vendored Wardley tidy engine" below), so tidying runs offline with no `npx`/install step. Fails soft — any tidy error leaves the file exactly as written.
 - `update-manifest.mjs` — see above
 - `validate-arc-filename.mjs` — enforce `ARC-NNN-*-vN.N.md` naming: a wrong path is blocked and the reason names the corrected one (the write is never rewritten). Type codes come from `config/doc-types.mjs` plus any the repository lists in `.arckit/doc-types.json` for its `/arckit:template-builder` templates (`loadRepoDocTypes` in `hook-utils.mjs`, #1198); a registered code can't redefine a built-in one and is always single-instance

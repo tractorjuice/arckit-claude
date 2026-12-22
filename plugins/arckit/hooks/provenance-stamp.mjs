@@ -59,7 +59,7 @@
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join, basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isFile, findRepoRoot, parseHookInput, emitUpdatedToolOutput } from './hook-utils.mjs';
+import { isFile, findWriteRoot, parseHookInput, emitUpdatedToolOutput, projectRelPath } from './hook-utils.mjs';
 import {
   buildOkfFieldsForArcArtifact,
   mergeOkfFrontmatter,
@@ -165,11 +165,8 @@ function extractCommandFromContent(content) {
   return m ? m[1] : null;
 }
 
-function findBuildContext(filePath, repoRoot) {
-  if (!repoRoot) return null;
-  const m = filePath.match(/\/projects\/([^/]+)\//);
-  if (!m) return null;
-  const projectDir = m[1];
+function findBuildContext(filePath, repoRoot, projectDir) {
+  if (!repoRoot || !projectDir) return null;
   const statePath = join(repoRoot, 'projects', projectDir, '.arckit', 'state.json');
   if (!isFile(statePath)) return null;
 
@@ -348,7 +345,10 @@ const data = parseHookInput();
 const tool = data.tool_name;
 if (tool !== 'Write' && tool !== 'Edit') process.exit(0);
 
-const filePath = data.tool_input?.file_path;
+// Forward slashes only, so a Windows path (C:\repo\projects\...) passes the
+// `/projects/` checks here and in findBuildContext. Node's fs takes either
+// separator on Windows.
+const filePath = data.tool_input?.file_path?.replace(/\\/g, '/');
 if (!filePath) process.exit(0);
 if (!filePath.includes('/projects/')) process.exit(0);
 
@@ -356,7 +356,16 @@ const fname = basename(filePath);
 if (!/^ARC-\d{3}-.+-v\d+(\.\d+)?\.md$/.test(fname)) process.exit(0);
 if (!isFile(filePath)) process.exit(0);
 
-const repoRoot = findRepoRoot(data.cwd) || dirname(filePath);
+// Found from the file first, as the filename gate does (#1259). The hook
+// starts on any ARC-* name, so only a file in one of the repository's
+// project folders is stamped. With no ArcKit repository found, a file under
+// projects/ in the session folder still is, as when the hook started only there.
+const cwd = resolve(data.cwd || process.cwd());
+const absPath = resolve(cwd, filePath);
+const foundRoot = findWriteRoot(absPath, cwd);
+const projectPath = projectRelPath(foundRoot || cwd, absPath);
+if (!projectPath) process.exit(0);
+const repoRoot = foundRoot || dirname(filePath);
 
 let content;
 try {
@@ -366,7 +375,7 @@ try {
 }
 
 // Resolve fields
-const build = findBuildContext(filePath, repoRoot);
+const build = foundRoot ? findBuildContext(filePath, repoRoot, projectPath.split('/')[0]) : null;
 const command = extractCommandFromContent(content);
 const fm = command ? readCommandFrontmatter(command) : {};
 const model = extractModelFromContent(content);
